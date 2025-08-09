@@ -1,0 +1,263 @@
+{
+  "name": "AUTOLABEL N8N",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 10,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "filters": {}
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -720,
+        -16
+      ],
+      "id": "ba8ca6e4-ccd0-4139-ae1f-4422932d6472",
+      "name": "E-Mail content extractor",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "dVTn45RJj3JolZrQ",
+          "name": "sharon_jcs_mail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "={{ $json.textForAI }}\n"
+            },
+            {
+              "content": "You are an email triage classifier.\nReturn ONLY valid JSON exactly like:\n{\n  \"labels\": [\"Leads\",\"Invoices\",\"Support\",\"Personal\",\"Newsletter\",\"Job\",\"Spam\",\"Other\"],\n  \"confidence\": 0.0,\n  \"reason\": \"<short>\"\n}\nPick 1–3 labels. If unsure use [\"Other\"]. No extra text.\n\n",
+              "role": "system"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        -304,
+        -16
+      ],
+      "id": "4386b8fc-7fe2-4fab-b15d-76cc96bcd3d0",
+      "name": "Email Classifier",
+      "alwaysOutputData": true,
+      "credentials": {
+        "openAiApi": {
+          "id": "mwBSN5tOdzw5chSd",
+          "name": "Sharon API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const MIN = 0.7; // confidence threshold\n\nreturn $input.all().map(item => {\n  // labels from AI (already parsed or set earlier)\n  let labels = Array.isArray(item.json.labels) && item.json.labels.length\n    ? item.json.labels\n    : [\"Other\"];\n\n  const conf = Number(item.json.confidence || 0);\n  if (conf < MIN) labels = [\"Review\"];\n\n  // >>> pull the emailId from the extractor node if it isn't in this item\n  const emailId =\n    item.json.emailId ||\n    $item(0, 0).$node[\"Code for Email Content Extractor\"].json.emailId;\n\n  return { json: { emailId, labels, confidence: conf } };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        112,
+        -16
+      ],
+      "id": "ddc20333-1e33-43cd-9d19-9662b3c47e3c",
+      "name": "Code for Label Mapper"
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $json.emailId }}",
+        "labelIds": [
+          "Label_8177258921346746434"
+        ]
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        320,
+        -16
+      ],
+      "id": "7253f28b-c521-457f-9e65-7297e8c50eed",
+      "name": "Add label to message",
+      "webhookId": "8a4ef92a-d42c-4613-b6c7-6767ece48847",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "dVTn45RJj3JolZrQ",
+          "name": "sharon_jcs_mail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "1.Gmail Trigger:Polls unread emails every 10 min.\n",
+        "height": 96,
+        "width": 192,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -800,
+        -144
+      ],
+      "id": "b36c696f-0aa7-4327-9f49-520896b6bc28",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "2.Code – Email Content Extractor:Builds textForAI (From + Subject + Body).\nKeeps emailId for labeling.\n",
+        "height": 96,
+        "width": 208,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -544,
+        -144
+      ],
+      "id": "f8d83ac6-8de6-49ef-8edb-8c1b750b70c8",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const msg = item.json;\n  const headers = msg.payload?.headers || [];\n  const h = n => headers.find(x => (x.name||'').toLowerCase()===n.toLowerCase())?.value || \"\";\n  const subject = h('Subject');\n  const from = h('From');\n\n  function findPlain(parts){\n    if (!parts) return null;\n    for (const p of parts){\n      if (p.mimeType === 'text/plain' && p.body?.data) return p.body.data;\n      const d = findPlain(p.parts); if (d) return d;\n    }\n    return null;\n  }\n  const b64 = findPlain(msg.payload?.parts) || msg.payload?.body?.data || \"\";\n  let body = b64 ? Buffer.from(b64,'base64').toString('utf8') : (msg.snippet || \"\");\n  if (body.length > 16000) body = body.slice(0,16000) + \"\\n...[truncated]\";\n\n  out.push({\n    json: {\n      emailId: msg.id,\n      textForAI: `From: ${from}\\nSubject: ${subject}\\n\\n${body}`\n    }\n  });\n}\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        -16
+      ],
+      "id": "c7353f7f-86f7-48a3-8791-e2f46dd3abef",
+      "name": "Code for Email Content Extractor"
+    },
+    {
+      "parameters": {
+        "content": "3.AI Email Classifier :Classifies into allowed labels.\nOutputs: labels[], confidence, reason.\n",
+        "height": 96,
+        "width": 224,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -272,
+        -144
+      ],
+      "id": "d5eb0465-2515-406a-8068-5632857bd7ff",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "4.Code – Label Mapper:If confidence < 0.7 → Review\nElse use predicted labels.\nOutputs: emailId, labels, confidence.",
+        "height": 112,
+        "width": 224,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        32,
+        -144
+      ],
+      "id": "0fe90457-4e40-4e00-99a0-5fba881f5525",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "5.Gmail – Add Label :Applies labels to messageId.",
+        "height": 112,
+        "width": 224,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        320,
+        -144
+      ],
+      "id": "2472af02-7e95-4127-bb12-86d9fbb5507d",
+      "name": "Sticky Note4"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "E-Mail content extractor": {
+      "main": [
+        [
+          {
+            "node": "Code for Email Content Extractor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Classifier": {
+      "main": [
+        [
+          {
+            "node": "Code for Label Mapper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code for Label Mapper": {
+      "main": [
+        [
+          {
+            "node": "Add label to message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code for Email Content Extractor": {
+      "main": [
+        [
+          {
+            "node": "Email Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "executionTimeout": -1
+  },
+  "versionId": "117077d6-8044-4e0d-bead-23157f5db671",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "190fb5071ca3fe86f93b972bc98e47e4fd0322cb80f0739d20c765c8fdaaa2d2"
+  },
+  "id": "sai0AgdyNr2qHn9z",
+  "tags": []
+}
